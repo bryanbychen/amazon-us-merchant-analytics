@@ -1,60 +1,70 @@
 # Cross-border Business Analytics & Data Warehouse
 
-An analytics project for a cross-border seller of fashion accessories on the Amazon US marketplace. The goal is to turn order exports into a warehouse for tracking sales trends and SKU performance. Profitability analysis depends on access to linked costs, fees, and adjustments.
+A sales analytics prototype for an Amazon US fashion-accessories seller. It answers two questions: how are orders and merchandise sales trending, and which SKUs account for the most sales? The demo uses synthetic order lines. Company exports, metric approval and pilot results are pending.
 
-## Current status
-
-This is the initial project scaffold. The repository includes synthetic order lines for the Amazon US scenario, a Python input check, and draft MySQL 8 warehouse DDL. The fixture uses a project-defined CSV header. Source mapping and metric definitions are provisional until the company export can be reviewed. The warehouse load, analytical queries, and Power BI report are planned. Docker Compose is planned for the portfolio release.
+[Open the sample report](docs/demo.html) · [Source discovery and acceptance criteria](docs/source-discovery.md)
 
 ## Architecture
 
-| Layer | Role | Status |
-| --- | --- | --- |
-| CSV | Illustrative order-line export | Included with synthetic data |
-| Python | Check input structure and calculate control totals | Runnable |
-| MySQL 8 | Store order lines with date, product, and destination dimensions | Draft DDL |
-| SQL and Power BI | Calculate metrics and present operating trends | Planned |
+```mermaid
+flowchart LR
+    source["Order-line CSV"] --> etl["Python validation and load"]
+    etl --> warehouse["MySQL star schema"]
+    warehouse --> views["Monthly sales and SKU views"]
+    views --> report["Offline HTML report"]
+```
 
-The proposed fact grain is **one row per order line**, identified by `(order_id, line_number)` within the illustrative export. A multi-line order contributes multiple fact rows. Order counts must use distinct order IDs within the reporting slice. Cross-channel order identifiers will be reviewed before production loading.
+The fact table has **one row per order line**, keyed by `(order_id, line_number)` for a single source. It joins to date, product and destination-market dimensions. Python validates the complete CSV before writing. MySQL replaces the whole snapshot in one InnoDB transaction. A control-row lock serializes writes, and the HTML export reads both views within a single consistent snapshot.
 
-## Run the input check
+## Run the demo
 
-Run this command from the repository root with Python 3.10 or later. The script uses the Python standard library.
+Requirements: Python 3.14, a running MySQL 8.0 server, and the MySQL command-line client on `PATH`. The Python code uses the standard library. Create a dedicated empty database named `project_a_demo` and give the database account permissions on that schema, including table creation, view creation and replacement, and reads and writes. Store connection credentials in a private MySQL client option file with a `[client]` section, outside Git.
+
+From the repository root:
 
 ```bash
-python scripts/check_order_lines.py data/sample/order_lines.csv
+python scripts/check_order_lines.py data/sample/demo_order_lines.csv
+python scripts/warehouse.py --database project_a_demo --user analytics --option-file /path/to/client.cnf load data/sample/demo_order_lines.csv
+python scripts/warehouse.py --database project_a_demo --user analytics --option-file /path/to/client.cnf report --output data/demo-report.html --synthetic
 ```
 
-Expected output for the included file:
+Open `data/demo-report.html` in a browser. Use `--host` and `--port` for a different TCP endpoint. On Windows, `--shared-memory-base-name NAME` selects local shared memory when the MySQL server was configured for that transport.
 
-```text
-Order lines: 6
-Distinct orders: 4
-Merchandise subtotal (USD): 537.50
-```
+**Use a complete export for each load.** A successful load replaces all previously loaded orders and dimensions. Use a separate database for company data. Keep private inputs and generated reports out of Git. Files under `data/` are ignored, except for the two tracked synthetic fixtures.
 
-## Illustrative data contract
+## Data contract and metrics
 
 | Field | Meaning |
 | --- | --- |
-| `order_id`, `line_number` | Order identifier and positive line number within the order |
-| `order_date` | Order date in `YYYY-MM-DD` format |
-| `product_sku` | Product identifier in the export |
-| `destination_country` | Two uppercase letters for the destination, `US` in the included sample |
-| `currency` | Three uppercase letters for the transaction currency, `USD` in the included sample |
-| `quantity` | Positive whole number of units |
-| `line_subtotal` | Illustrative merchandise subtotal for the line, in the order currency, before shipping, tax, and refunds |
+| `order_id`, `line_number` | Order identifier and positive line number unique within that order |
+| `order_date` | Business date in `YYYY-MM-DD` |
+| `product_sku` | Source SKU identifier |
+| `destination_country`, `currency` | Uppercase two-letter destination and three-letter transaction currency codes |
+| `quantity` | Positive integer units on the line |
+| `line_subtotal` | Nonnegative merchandise amount with two decimals, before shipping, tax and refunds |
 
-Report currency totals separately until a verified exchange-rate policy is available. The checker validates the shape of country and currency codes. Confirmed code lists, monetary precision, discounts, cancellations, and refunds belong in the source-to-target mapping after the export review.
+Lines for one order must share the same business date, destination and currency. The header is project-defined. Amazon and company source mappings, discounts, order status rules and time zone require confirmation. Market labels represent destination country.
 
-## Verification and next milestone
+| Metric | Calculation |
+| --- | --- |
+| Orders | Distinct order IDs in the month, market and currency. SKU-level counts can overlap across SKUs. |
+| Units | Sum of line quantities. |
+| Merchandise subtotal | Sum of line subtotals, grouped by currency. |
+| Month-over-month change | Percentage change against the immediately preceding calendar month in the same market and currency. A missing or zero baseline yields a blank. |
+| SKU rank | Dense rank by monthly merchandise subtotal within market and currency. Tied SKUs share a rank. |
 
-The included sample was checked with Python 3.14.9. A duplicate-line trial returned a nonzero exit status. The MySQL DDL is a design draft and awaits execution against a MySQL 8 server.
+## Verified demo results
 
-The next milestone is to load the synthetic orders into MySQL and reconcile a SQL summary of units and merchandise subtotals by SKU. The real export can then be mapped against the draft schema. Company data stays outside the repository unless approved for release. Paths under `data/` are ignored apart from the synthetic fixture listed below.
+The three-month fixture reconciled to **19 lines**, **14 orders**, **40 units** and **USD 1,669.50** in MySQL 8.0.43 using Python 3.14.9. The synthetic November example gives the necklace SKU USD 405.00 of merchandise sales. It ranks first for that month and illustrates how a category manager can identify the SKUs contributing most to the month's sales.
 
-## Repository contents
+```bash
+python -m unittest discover -s tests -v
+```
 
-- [`data/sample/order_lines.csv`](data/sample/order_lines.csv) — synthetic order lines.
-- [`scripts/check_order_lines.py`](scripts/check_order_lines.py) — input check and per-currency control totals.
-- [`sql/001_create_warehouse.sql`](sql/001_create_warehouse.sql) — draft order-line star schema.
+Seven checks passed against the isolated MySQL instance. For all checks, set `PROJECT_A_TEST_DATABASE` to a disposable database named `project_a_test_*`, and provide `PROJECT_A_TEST_USER` and `PROJECT_A_TEST_OPTION_FILE` as needed. Optional connection settings are `PROJECT_A_TEST_HOST`, `PROJECT_A_TEST_PORT` and `PROJECT_A_TEST_SHARED_MEMORY`. The account needs permission to create a test trigger in that schema. The tests replace data in the designated test database. Without it, the CSV checks run and the MySQL checks are skipped.
+
+## Known limits and next milestone
+
+The prototype uses full replacement for small extracts and retains only the latest snapshot. The HTML report reads the MySQL sales views and works offline. Power BI and Docker packaging are planned for the portfolio release.
+
+The next milestone is an authorized source export, followed by column mapping and reconciliation with the company's existing reports. Net sales and contribution margin require matched refunds, fees and cost data. Customer, inventory and cross-channel analysis depend on additional sources.

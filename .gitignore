@@ -9,3 +9,4 @@ data/*
 !data/sample/
 data/sample/*
 !data/sample/order_lines.csv
+!data/sample/demo_order_lines.csv

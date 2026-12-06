@@ -5,6 +5,7 @@ import csv
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -38,10 +39,14 @@ def validate_order_line(row: dict[str, str]) -> tuple[tuple[str, int], str, Deci
     for field in ("order_id", "product_sku"):
         if len(row[field]) > 64 or row[field] != row[field].strip():
             raise ValueError(f"{field} must be at most 64 characters without surrounding spaces")
+        if any(ord(character) < 32 or ord(character) == 127 for character in row[field]):
+            raise ValueError(f"{field} must not contain control characters")
 
     order_date = row["order_date"]
     if date.fromisoformat(order_date).isoformat() != order_date:
         raise ValueError("order_date must use YYYY-MM-DD")
+    if order_date < "1000-01-01":
+        raise ValueError("order_date is outside the supported MySQL date range")
     if not re.fullmatch(r"[A-Z]{2}", row["destination_country"]):
         raise ValueError("destination_country must be two uppercase letters")
     if not re.fullmatch(r"[A-Z]{3}", row["currency"]):
@@ -54,9 +59,9 @@ def validate_order_line(row: dict[str, str]) -> tuple[tuple[str, int], str, Deci
     return (row["order_id"], line_number), row["currency"], Decimal(row["line_subtotal"])
 
 
-def summarize(path: Path) -> tuple[int, int, dict[str, Decimal]]:
+def read_order_lines(path: Path) -> Iterator[dict[str, str]]:
     keys: set[tuple[str, int]] = set()
-    totals: dict[str, Decimal] = defaultdict(Decimal)
+    order_contexts: dict[str, tuple[str, str, str]] = {}
 
     with path.open(encoding="utf-8-sig", newline="") as source:
         rows = csv.DictReader(source, strict=True)
@@ -65,19 +70,30 @@ def summarize(path: Path) -> tuple[int, int, dict[str, Decimal]]:
 
         for row in rows:
             try:
-                key, currency, subtotal = validate_order_line(row)
+                key, currency, _ = validate_order_line(row)
                 if key in keys:
                     raise ValueError(f"duplicate order line {key!r}")
+                order_context = (row["order_date"], row["destination_country"], currency)
+                if order_contexts.setdefault(row["order_id"], order_context) != order_context:
+                    raise ValueError("lines of one order must share date, market and currency")
             except ValueError as error:
                 raise ValueError(f"CSV line {rows.line_num}: {error}") from error
             keys.add(key)
-            totals[currency] += subtotal
+            yield row
 
     if not keys:
         raise ValueError("expected at least one order line")
 
-    order_ids = {order_id for order_id, _ in keys}
-    return len(keys), len(order_ids), dict(totals)
+
+def summarize(path: Path) -> tuple[int, int, dict[str, Decimal]]:
+    line_count = 0
+    order_ids: set[str] = set()
+    totals: dict[str, Decimal] = defaultdict(Decimal)
+    for row in read_order_lines(path):
+        line_count += 1
+        order_ids.add(row["order_id"])
+        totals[row["currency"]] += Decimal(row["line_subtotal"])
+    return line_count, len(order_ids), dict(totals)
 
 
 def main() -> int:
