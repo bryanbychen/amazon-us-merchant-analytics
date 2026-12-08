@@ -2,7 +2,7 @@
 
 A sales analytics prototype for an Amazon US fashion-accessories seller. It answers two questions: how are orders and merchandise sales trending, and which SKUs account for the most sales? The demo uses synthetic order lines. Company exports, metric approval and pilot results are pending.
 
-[Open the sample report](docs/demo.html) · [Source discovery and acceptance criteria](docs/source-discovery.md)
+[Open the sample report](docs/demo.html) · [Source discovery and acceptance criteria](docs/source-discovery.md) · [企业取数说明与进度记录](docs/pilot-intake-zh.md)
 
 ## Architecture
 
@@ -30,7 +30,19 @@ python scripts/warehouse.py --database project_a_demo --user analytics --option-
 
 Open `data/demo-report.html` in a browser. Use `--host` and `--port` for a different TCP endpoint. On Windows, `--shared-memory-base-name NAME` selects local shared memory when the MySQL server was configured for that transport.
 
-**Use a complete export for each load.** A successful load replaces all previously loaded orders and dimensions. Use a separate database for company data. Keep private inputs and generated reports out of Git. Files under `data/` are ignored, except for the two tracked synthetic fixtures.
+**Use a complete export for each load.** A successful load replaces all previously loaded orders and dimensions. Use a separate database for company data. Keep private inputs and generated reports out of Git. Only the named synthetic fixtures under `data/sample/` are tracked.
+
+## Reconcile a closed month before loading
+
+An operator supplies a control report for the same account, business dates, order statuses, destination and currency as the mapped order export. Enter one row per business month, destination country and currency using the header in [the synthetic control sheet](data/sample/demo_monthly_controls.csv). Take the reference figures from the operator's existing report. Recomputing both sides from the order file would only test internal arithmetic.
+
+```bash
+python scripts/reconcile_month.py data/sample/demo_order_lines.csv data/sample/demo_monthly_controls.csv --month 2026-10
+```
+
+The command runs locally with the Python standard library and never writes to the warehouse. It counts distinct orders, sums units and compares merchandise subtotals to the cent. Its CSV output includes the control, observed value, signed difference (order export minus control) and status. To save it, redirect stdout to a private file under `data/`. Omit `--month` to compare every group in either file. Input validation covers both complete files even when one month is selected.
+
+Exit code `0` means all three metrics match in every compared group, `1` identifies differences or one-sided groups, and `2` indicates invalid input or a month absent from both files. A missing group has a blank difference and requires review, even if the other side records zero. This is an aggregate pre-load check. Warehouse view totals and selected SKU lines still need comparison during the pilot.
 
 ## Data contract and metrics
 
@@ -61,7 +73,7 @@ The three-month fixture reconciled to **19 lines**, **14 orders**, **40 units** 
 python -m unittest discover -s tests -v
 ```
 
-Seven checks passed against the isolated MySQL instance. For all checks, set `PROJECT_A_TEST_DATABASE` to a disposable database named `project_a_test_*`, and provide `PROJECT_A_TEST_USER` and `PROJECT_A_TEST_OPTION_FILE` as needed. Optional connection settings are `PROJECT_A_TEST_HOST`, `PROJECT_A_TEST_PORT` and `PROJECT_A_TEST_SHARED_MEMORY`. The account needs permission to create a test trigger in that schema. The tests replace data in the designated test database. Without it, the CSV checks run and the MySQL checks are skipped.
+The original seven tests passed in the baseline run with MySQL. The December 8 run passed all eight database-independent tests, including six new reconciliation tests. The five MySQL integration tests were skipped in that run. For the full suite, set `PROJECT_A_TEST_DATABASE` to a disposable database named `project_a_test_*`, and provide `PROJECT_A_TEST_USER` and `PROJECT_A_TEST_OPTION_FILE` as needed. Optional connection settings are `PROJECT_A_TEST_HOST`, `PROJECT_A_TEST_PORT` and `PROJECT_A_TEST_SHARED_MEMORY`. The account needs permission to create a test trigger in that schema. The tests replace data in the designated test database.
 
 ## Known limits and next milestone
 
