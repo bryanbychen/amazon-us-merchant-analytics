@@ -5,12 +5,14 @@ import csv
 import json
 import subprocess
 import sys
+from collections import defaultdict
 from collections.abc import Iterable
 from decimal import Decimal
 from itertools import batched
 from pathlib import Path
 
 from check_order_lines import FIELDS, read_order_lines
+from reconcile_month import SKUGroup, Totals, compare, read_controls, valid_month
 from sales_report import render_report
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,6 +106,57 @@ def write_report(args: argparse.Namespace) -> None:
     print(f"Wrote sales report to {args.output}")
 
 
+def verify_month(args: argparse.Namespace) -> int:
+    month = valid_month(args.month)
+    # An empty SKU denotes the monthly total. The order validator rejects empty SKUs.
+    reference: dict[SKUGroup, Totals] = {
+        (*key, ""): value for key, value in read_controls(args.controls).items() if key[0] == month
+    }
+    sku_totals = defaultdict(Totals)
+    sku_orders = set()
+    for row in read_order_lines(args.orders):
+        if row["order_date"][:7] != month:
+            continue
+        key = (month, row["destination_country"], row["currency"], row["product_sku"])
+        totals = sku_totals[key]
+        order_key = (key, row["order_id"])
+        if order_key not in sku_orders:
+            totals.orders += 1
+            sku_orders.add(order_key)
+        totals.units += int(row["quantity"])
+        totals.merchandise_subtotal += Decimal(row["line_subtotal"])
+    reference.update(sku_totals)
+
+    # valid_month restricts the interpolated value to an exact YYYY-MM literal.
+    sql = f"""
+        SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+        START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;
+        SELECT JSON_ARRAY(market, currency, '', orders, units, CAST(merchandise_subtotal AS CHAR))
+        FROM v_monthly_sales WHERE month_start = '{month}-01'
+        UNION ALL
+        SELECT JSON_ARRAY(market, currency, product_sku, orders, units, CAST(merchandise_subtotal AS CHAR))
+        FROM v_monthly_sku_sales WHERE month_start = '{month}-01';
+        COMMIT;
+    """
+    warehouse = {}
+    for line in run_mysql(args, sql).split("\n"):
+        if not line:
+            continue
+        market, currency, sku, orders, units, subtotal = json.loads(line, parse_float=Decimal)
+        warehouse[(month, market, currency, sku)] = Totals(int(orders), int(units), Decimal(subtotal))
+
+    results = list(compare(warehouse, reference, month, missing_actual="missing_warehouse",
+                           missing_reference="missing_reference"))
+    sys.stdout.reconfigure(encoding="utf-8")
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(("month", "destination_country", "currency", "product_sku", "reference_source",
+                     "metric", "reference", "warehouse", "difference", "status"))
+    for period, market, currency, sku, metric, expected, observed, delta, status in results:
+        source = "order_export" if sku else "monthly_control"
+        writer.writerow((period, market, currency, sku, source, metric, expected, observed, delta, status))
+    return int(any(row[-1] != "match" for row in results))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", required=True, help="dedicated project database")
@@ -118,16 +171,22 @@ def main() -> int:
     report_cmd = commands.add_parser("report", help="write a standalone HTML sales report")
     report_cmd.add_argument("--output", required=True, type=Path)
     report_cmd.add_argument("--synthetic", action="store_true", help="label the report as synthetic")
+    verify_cmd = commands.add_parser("verify", help="check warehouse views against source totals")
+    verify_cmd.add_argument("--month", required=True, help="closed business month in YYYY-MM format")
+    verify_cmd.add_argument("--orders", required=True, type=Path, help="validated-format order-line export")
+    verify_cmd.add_argument("--controls", required=True, type=Path, help="independent monthly control CSV")
     args = parser.parse_args()
 
     try:
         if args.command == "load":
             load_snapshot(args)
+        elif args.command == "verify":
+            return verify_month(args)
         else:
             write_report(args)
     except (OSError, ValueError, csv.Error, RuntimeError) as error:
         print(f"Warehouse {args.command} failed: {error}", file=sys.stderr)
-        return 1
+        return 2 if args.command == "verify" else 1
     return 0
 
 

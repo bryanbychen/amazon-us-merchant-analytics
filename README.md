@@ -42,7 +42,24 @@ python scripts/reconcile_month.py data/sample/demo_order_lines.csv data/sample/d
 
 The command runs locally with the Python standard library and never writes to the warehouse. It counts distinct orders, sums units and compares merchandise subtotals to the cent. Its CSV output includes the control, observed value, signed difference (order export minus control) and status. To save it, redirect stdout to a private file under `data/`. Omit `--month` to compare every group in either file. Input validation covers both complete files even when one month is selected.
 
-Exit code `0` means all three metrics match in every compared group, `1` identifies differences or one-sided groups, and `2` indicates invalid input or a month absent from both files. A missing group has a blank difference and requires review, even if the other side records zero. This is an aggregate pre-load check. Warehouse view totals and selected SKU lines still need comparison during the pilot.
+Exit code `0` means all three metrics match in every compared group, `1` identifies differences or one-sided groups, and `2` indicates invalid input or a month absent from both files. A missing group has a blank difference and requires review, even if the other side records zero.
+
+## Verify the loaded month and its SKU breakdown
+
+After loading the complete snapshot, run the following command with the same database connection options as the loader.
+
+```bash
+python scripts/warehouse.py --database project_a_demo --user analytics --option-file /path/to/client.cnf verify --month 2026-11 --orders data/sample/demo_order_lines.csv --controls data/sample/demo_monthly_controls.csv
+```
+
+The command reads both sales views and writes a UTF-8 CSV to standard output. Each row shows the reference value, warehouse value, signed difference (warehouse minus reference) and status for one metric.
+
+| Comparison | Reference | Question it answers |
+| --- | --- | --- |
+| Month, destination and currency | Operator's independently prepared monthly control | Does the warehouse reproduce the seller's reported orders, units and merchandise amount? |
+| Same group, broken down by SKU | All matching lines in the mapped order export, aggregated separately in Python | Did the warehouse assign the orders, units and amounts to the same products as the export? |
+
+An order appears once in each SKU group it contains. A multi-SKU order counts once in the monthly total. A SKU mapping error already present in the input requires a spot check against the original seller report. For company work, use the agreed account, time zone, order statuses and amount definition on both sides. Exit codes are `0` for a full match, `1` for differences or one-sided groups, and `2` for input or execution errors.
 
 ## Data contract and metrics
 
@@ -73,7 +90,9 @@ The three-month fixture reconciled to **19 lines**, **14 orders**, **40 units** 
 python -m unittest discover -s tests -v
 ```
 
-The original seven tests passed in the baseline run with MySQL. The December 8 run passed all eight database-independent tests, including six new reconciliation tests. The five MySQL integration tests were skipped in that run. For the full suite, set `PROJECT_A_TEST_DATABASE` to a disposable database named `project_a_test_*`, and provide `PROJECT_A_TEST_USER` and `PROJECT_A_TEST_OPTION_FILE` as needed. Optional connection settings are `PROJECT_A_TEST_HOST`, `PROJECT_A_TEST_PORT` and `PROJECT_A_TEST_SHARED_MEMORY`. The account needs permission to create a test trigger in that schema. The tests replace data in the designated test database.
+On December 9, 2026, all 16 tests passed on Windows with Python 3.14.9 and a freshly initialized MySQL 8.0.43 instance. The full demo loaded the September–November fixture, generated the offline report and matched all 42 month-level and SKU-level checks. In a separate test, swapping two October SKUs preserved the USD 537.50 monthly total. The check reported USD −45.00 for earrings and USD +45.00 for bracelets.
+
+For the full suite, set `PROJECT_A_TEST_DATABASE` to a disposable database named `project_a_test_*`, and provide `PROJECT_A_TEST_USER` and `PROJECT_A_TEST_OPTION_FILE` as needed. Optional connection settings are `PROJECT_A_TEST_HOST`, `PROJECT_A_TEST_PORT` and `PROJECT_A_TEST_SHARED_MEMORY`. The account needs permission to create a test trigger in that schema. The tests replace data in the designated test database.
 
 ## Known limits and next milestone
 

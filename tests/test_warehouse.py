@@ -2,8 +2,10 @@
 
 import argparse
 import csv
+import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -69,6 +71,69 @@ class MySQLWarehouse(unittest.TestCase):
     def report_rows(self):
         return [json.loads(line, parse_float=Decimal)
                 for line in run_mysql(self.args(), REPORT_SQL).splitlines()]
+
+    def verify_cli(self, month="2026-10", orders=DEMO, controls=FIXTURES / "demo_monthly_controls.csv"):
+        args = self.args()
+        command = [sys.executable, str(ROOT / "scripts/warehouse.py"), "--database", args.database,
+                   "--user", args.user, "--host", args.host, "--port", str(args.port)]
+        if args.option_file:
+            command.extend(["--option-file", str(args.option_file)])
+        if args.shared_memory_base_name:
+            command.extend(["--shared-memory-base-name", args.shared_memory_base_name])
+        result = subprocess.run(
+            [*command, "verify", "--month", month, "--orders", str(orders), "--controls", str(controls)],
+            capture_output=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        )
+        return result, list(csv.DictReader(io.StringIO(result.stdout)))
+
+    def test_verify_compares_month_and_each_sku_and_detects_empty_month(self):
+        load_snapshot(self.args())
+        result, rows = self.verify_cli("2026-11")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(rows), 15)
+        self.assertTrue(all(row["status"] == "match" for row in rows))
+        amounts = {r["product_sku"]: r["warehouse"] for r in rows if r["metric"] == "merchandise_subtotal"}
+        self.assertEqual(amounts[""], "727.00")
+        self.assertEqual(amounts["DEMO-NECKLACE"], "405.00")
+        result, rows = self.verify_cli("2025-01")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(rows)
+
+    def test_verify_localizes_misassigned_skus_despite_matching_monthly_totals(self):
+        with SMALL.open(encoding="utf-8", newline="") as file:
+            rows = list(csv.DictReader(file))
+        rows[0]["product_sku"], rows[1]["product_sku"] = rows[1]["product_sku"], rows[0]["product_sku"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_rows(Path(tmp) / "swapped.csv", [tuple(r[f] for f in FIELDS) for r in rows])
+            load_snapshot(self.args(path))
+        result, compared = self.verify_cli()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(all(r["status"] == "match" for r in compared if not r["product_sku"]))
+        amounts = {r["product_sku"]: r["difference"] for r in compared
+                   if r["metric"] == "merchandise_subtotal" and r["status"] == "mismatch"}
+        self.assertEqual(amounts, {"DEMO-EARRING": "-45.00", "DEMO-BRACELET": "45.00"})
+
+    def test_verify_duplicate_sku_in_order_and_one_sided_groups(self):
+        sample = [("A", i, "2026-10-05", "P", "US", "USD", 1, "5.00") for i in (1, 2)]
+        sample.append(("B", 1, "2026-10-05", "Q", "US", "USD", 1, "0.00"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_rows(Path(tmp) / "order.csv", sample)
+            controls = Path(tmp) / "controls.csv"
+            controls.write_text("month,destination_country,currency,orders,units,merchandise_subtotal\n"
+                                "2026-10,US,USD,2,3,10.01\n", encoding="utf-8")
+            load_snapshot(self.args(path))
+            # The reference and the loaded snapshot disagree about the zero-value SKU.
+            sample[-1] = ("B", 1, "2026-10-05", "R", "US", "USD", 1, "0.00")
+            write_rows(path, sample)
+            result, rows = self.verify_cli(orders=path, controls=controls)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        index = {(r["product_sku"], r["metric"]): r for r in rows}
+        self.assertEqual(index["P", "orders"]["warehouse"], "1")
+        self.assertEqual(index["P", "orders"]["status"], "match")
+        self.assertEqual(index["", "merchandise_subtotal"]["difference"], "-0.01")
+        self.assertEqual(index["Q", "merchandise_subtotal"]["status"], "missing_reference")
+        self.assertEqual(index["R", "merchandise_subtotal"]["status"], "missing_warehouse")
+        self.assertEqual(index["R", "merchandise_subtotal"]["difference"], "")
 
     def test_reconcile_fact_and_views(self):
         load_snapshot(self.args())

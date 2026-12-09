@@ -15,6 +15,7 @@ KEY_FIELDS = ("month", "destination_country", "currency")
 METRICS = ("orders", "units", "merchandise_subtotal")
 REPORT_FIELDS = (*KEY_FIELDS, "metric", "control", "order_export", "difference", "status")
 type Group = tuple[str, str, str]
+type SKUGroup = tuple[str, str, str, str]
 
 
 @dataclass
@@ -74,7 +75,10 @@ def order_totals(path: Path) -> dict[Group, Totals]:
     return dict(groups)
 
 
-def compare(actual: dict[Group, Totals], controls: dict[Group, Totals], month: str | None):
+def compare[K: (Group, SKUGroup)](
+    actual: dict[K, Totals], controls: dict[K, Totals], month: str | None,
+    *, missing_actual: str = "missing_orders", missing_reference: str = "missing_control",
+):
     keys = sorted(key for key in actual.keys() | controls.keys() if month is None or key[0] == month)
     if not keys:
         raise ValueError(f"no order lines or controls for {month}")
@@ -84,9 +88,9 @@ def compare(actual: dict[Group, Totals], controls: dict[Group, Totals], month: s
             expected = getattr(controls[key], metric) if key in controls else None
             difference = None
             if observed is None:
-                status = "missing_orders"
+                status = missing_actual
             elif expected is None:
-                status = "missing_control"
+                status = missing_reference
             else:
                 difference = observed - expected
                 status = "match" if difference == 0 else "mismatch"

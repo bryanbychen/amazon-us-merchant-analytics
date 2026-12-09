@@ -2,6 +2,7 @@
 
 import csv
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,7 @@ class ReconciliationCLI(unittest.TestCase):
     def run_check(self, orders=DEMO, controls=CONTROLS, *options):
         return subprocess.run(
             [sys.executable, str(ROOT / "scripts/reconcile_month.py"), orders, controls, *options],
-            capture_output=True, text=True, check=False,
+            capture_output=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
 
     def test_all_demo_months_reconcile(self):
