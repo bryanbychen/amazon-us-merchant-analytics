@@ -1,0 +1,61 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>美国站经营复盘 · Merchant Review</title>
+<style>
+:root{color-scheme:light;--ink:#182c2a;--muted:#475e59;--rule:#cbd4ca;--teal:#087467;--orange:#ac4c2b;--paper:#f4f4ec}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.58 "Microsoft YaHei","Segoe UI",sans-serif}main{max-width:1200px;margin:auto;padding:28px clamp(18px,4vw,56px) 60px}header{display:flex;align-items:center;justify-content:space-between;border-top:4px solid var(--teal);padding:14px 0;border-bottom:1px solid var(--rule);gap:12px}
+header b,.eng,.stat span{letter-spacing:.12em;font:600 12px/1.4 Consolas,monospace;color:var(--muted)}.eng{display:block;margin-bottom:6px}h1{font-size:clamp(32px,4.5vw,57px);line-height:1.12;letter-spacing:-.04em;margin:22px 0 10px}h2{font-size:23px;margin:0 0 16px}h3{font-size:16px;margin:0 0 6px}p{margin:0 0 8px}.note,small{color:var(--muted);font-size:13px}.sub{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:22px;flex-wrap:wrap}select,button,input{font:inherit;border:1px solid #879b92;border-radius:4px;background:#fffef7;padding:6px 10px;color:var(--ink)}label{font-size:14px}button,select,summary{cursor:pointer}.stats{display:grid;grid-template-columns:repeat(4,1fr);background:#193e38;color:white;border-radius:5px}.stat{padding:18px 20px;border-left:1px solid #4c6b63}.stat:first-child{border:0}.stat span{color:#c6d8cf;display:block;letter-spacing:.01em}.stat strong{display:block;font:600 clamp(20px,2.6vw,36px)/1.4 Georgia,serif;white-space:nowrap}.stat small{color:#c6d8cf}.grid{display:grid;grid-template-columns:1.05fr 1fr;gap:28px}section{margin-top:30px;border-top:1px solid var(--rule);padding-top:16px}.bar{display:grid;grid-template-columns:minmax(110px,1.25fr) 1fr minmax(70px,auto);align-items:center;gap:12px;font-size:13px;margin:9px 0}.bar i{background:#dce4d9;height:7px}.bar i b{height:100%;display:block;background:var(--teal)}.bar strong,td,th{font-variant-numeric:tabular-nums}.alerts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.alerts article{border-left:3px solid var(--teal);padding-left:12px}.alerts article:nth-child(2){border-color:var(--orange)}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:8px 9px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--rule)}th{background:#e9ede3}th:first-child,td:first-child{text-align:left}details{margin-top:14px}summary{font-weight:600;padding:4px 0}.tools{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}footer{border-top:1px solid var(--rule);margin-top:26px;padding-top:14px;color:var(--muted)}
+@media(max-width:760px){.grid,.alerts{grid-template-columns:1fr;gap:12px}.stats{grid-template-columns:1fr 1fr}.stat{border:0}.sub{gap:10px}.bar{grid-template-columns:1.4fr 1fr auto}}
+@media print{body{background:white}.tools label,.sub label{display:none}section,.stat{break-inside:avoid}.scroll{overflow:visible}main{padding:0}.stats{background:#eceee7;color:#193e38}.stat span,.stat small{color:#193e38}}
+</style><main>
+<header><b>MERCHANT REVIEW</b><span id="kind"></span></header>
+<h1>美国站经营复盘</h1><div class="sub"><p class="note" id="range"></p><label>分析期间 <select id="period"></select></label></div>
+<div class="stats" id="stats"></div>
+<section><span class="eng">DECISIONS</span><h2>店主本期先看什么</h2><div class="alerts" id="actions"></div></section>
+<div class="grid"><section><span class="eng">MONTHLY PERFORMANCE</span><h2>销量与入账</h2><div id="monthly" class="scroll"></div><small>件数取购买日对应的已发货商品。金额取交易入账日，按美国太平洋时间分月。</small></section>
+<section><span class="eng">PLATFORM COSTS</span><h2>平台扣费构成</h2><div id="fees"></div><small>按扣费净额排序，退款返还的佣金及履约费已冲减。广告按店铺归集。</small></section></div>
+<section><span class="eng">ASSORTMENT</span><div class="tools"><h2>逐款排查</h2><label>查找 SKU <input id="search" placeholder="输入款号" type="search"></label><label>排列顺序 <select id="sort"><option value="units">发货件数</option><option value="refunded">退款金额</option><option value="gross">商品销售额</option></select></label></div><div class="scroll" id="sku"></div><small>退款金额占比 = 本期退款商品金额 ÷ 本期入账商品销售额。跨月退款会影响该比例；销售额为零时显示空值。</small></section>
+<section><span class="eng">RECONCILIATION</span><h2>报表核对</h2><div id="checks"></div><details><summary>逐笔查看待核对记录</summary><div id="exceptions" class="scroll"></div></details><details><summary>查看各交易类型的入账净额</summary><div id="ledger" class="scroll"></div></details></section>
+<footer>范围包括 Amazon.com 的商品发货和美国账户的美元交易。商品销售额与退款金额均取 product sales。提现、债务及账户调整单独列示。报表包含已释放和递延交易；采购成本、头程和库存结存缺失，无法核算单款利润或补货数量。</footer></main>
+<script type="application/json" id="payload"><!--ACCOUNT_DATA--></script>
+<script>
+'use strict';
+const d=JSON.parse(document.getElementById('payload').textContent), el=id=>document.getElementById(id);
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cash=n=>n==null?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n/100);
+const pct=(a,b)=>b?(100*a/b).toFixed(1)+'%':'—';
+const periods=[...new Set([...d.orders,...d.finance].map(r=>r.period).filter(p=>p!=='ALL'))].sort();
+el('kind').textContent=d.demo?'合成数据演示 · Synthetic demo':'企业内部 · 真实报表';
+el('range').textContent=d.range.join(' 至 ')+'  ·  美国太平洋时间  ·  USD';
+for(const p of ['ALL',...periods])el('period').add(new Option(p==='ALL'?'全期':p,p));
+function table(head,rows){return '<table><thead><tr>'+head.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(rows.length?'':'<p class="note">当前选择没有记录。</p>');}
+function rankedRows(rows,key){return [...rows].sort((a,b)=>b[key]-a[key]||String(a.sku??a.category).localeCompare(String(b.sku??b.category)));}
+function card(title,value,info){return '<div class="stat"><span>'+esc(title)+'</span><strong>'+esc(value)+'</strong><small>'+esc(info)+'</small></div>';}
+function action(title,body){return '<article><h3>'+esc(title)+'</h3><p>'+esc(body)+'</p></article>';}
+const feeNames={'Cost of Advertising':'广告扣费','Selling fees':'销售佣金','FBA fulfillment fees':'FBA 履约费','Subscription':'月度订阅费','FBA Inventory Storage Fee':'FBA 仓储费','FBA Long Term Storage Fee':'FBA 长期仓储费','FBA Removal Order: Disposal Fee':'移除及弃置费','FBA Inbound Placement Service Fee':'入库配置费','Other per-order transaction fees':'其他订单交易费'};
+function render(){
+ const period=el('period').value, matches=r=>r.period===period;
+ const f=d.finance.find(matches)||{},o=d.orders.find(matches)||{},list=d.skus.filter(matches),fees=rankedRows(d.fees.filter(matches),'cost');
+ const opens=d.open.filter(r=>period==='ALL'||r.purchased.startsWith(period)),ex=d.exceptions.filter(r=>period==='ALL'||r.posted.startsWith(period));
+ const sales=rankedRows(list,'units').filter(r=>r.units>0), returns=rankedRows(list,'refunded').filter(r=>r.refunded>0);
+ el('stats').innerHTML=card('发货件数',o.units??0,(o.shipped_orders??0)+' 个已发货订单')+card('商品销售额',cash(f.gross??0),'入账订单商品款')+card('商品退款',cash(f.refunded??0),'占商品销售额 '+pct(f.refunded,f.gross))+card('广告扣费',cash(f.ads??0),'占商品销售额 '+pct(f.ads,f.gross));
+ const s=sales[0],r=returns[0],fee=fees[0],top3=sales.slice(0,3);
+ el('actions').innerHTML=action('先查主销款可售库存',s?top3.map(x=>x.sku).join('、')+' 合计贡献 '+pct(top3.reduce((n,x)=>n+x.units,0),o.units)+' 的发货件数。先查这几款是否断货，再决定补货量。':'本期没有已发货商品。')+
+ action('先看退款金额最高的款',r?r.sku+' 有 '+r.refunds+' 笔退款入账，商品款合计 '+cash(r.refunded)+'。抽查对应售后原因，再决定是否修改商品页。':'本期没有商品退款金额。')+
+ action('优先复核最大费用',fee?(feeNames[fee.category]||fee.category)+' 为 '+cash(fee.cost)+'。'+(fee.category==='Cost of Advertising'?'逐项对照投放账单与预算，再决定是否调整。':'核对该费用的计费明细和费率。'):'本期没有已识别的平台费用。');
+ const months=period==='ALL'?periods:[period];
+ el('monthly').innerHTML=table(['月','发货件','商品销售额','商品退款'],months.map(m=>{const a=d.orders.find(x=>x.period===m),b=d.finance.find(x=>x.period===m);return [m,a?.units??'—',cash(b?.gross),cash(b?.refunded)];}));
+ const cap=Math.max(1,...fees.map(x=>Math.abs(x.cost)));
+ el('fees').innerHTML=fees.map(x=>'<div class="bar"><span>'+esc(feeNames[x.category]||x.category)+'</span><i><b style="width:'+100*Math.abs(x.cost)/cap+'%"></b></i><strong>'+esc(cash(x.cost))+'</strong></div>').join('')||'本期无费用记录。';
+ const show=rankedRows(list,el('sort').value).filter(x=>x.sku.toLowerCase().includes(el('search').value.trim().toLowerCase()));
+ el('sku').innerHTML=table(['SKU','销量排名','发货件数','商品销售额','商品退款','退款笔数','退款金额占比'],show.map(x=>[x.sku,x.units?x.volume_rank:'—',x.units,cash(x.gross),cash(x.refunded),x.refunds,pct(x.refunded,x.gross)]));
+ const no=ex.filter(x=>x.kind==='Order').length,nr=ex.filter(x=>x.kind==='Refund').length;
+ const matched=(n,miss)=>n?(n-miss)+' / '+n+'（'+pct(n-miss,n)+'）':'—';
+ el('checks').innerHTML=table(['核对项目','结果'],[['订单交易匹配 · 按入账日',matched(f.order_postings,no)],['退款交易匹配 · 按入账日',matched(f.refund_postings,nr)],['未找到销售入账的已发货订单行 · 按下单日',opens.length],['递延入账记录',f.deferred??0],['源报表交易行 / 已验算金额分项',f.ledger_lines??0]])+
+ '<small>使用整个输入窗口的订单号和 SKU 做匹配，再按月份展示。未匹配可能涉及跨期，需用邻期报表复核。</small>';
+ el('exceptions').innerHTML=table(['日期','来源','订单号','SKU','原始 CSV 行 / 订单项 ID'],[...ex.map(x=>[x.posted,x.kind,x.order_key,x.sku,x.source_line]),...opens.map(x=>[x.purchased,'已发货待入账',x.order_key,x.sku,x.item_key])]);
+ el('ledger').innerHTML=table(['交易类型','笔数','净额（含报表内税费）'],d.ledger.filter(matches).map(x=>[x.kind,x.n,cash(x.amount)]).concat([['全表合计',f.ledger_lines||0,cash(f.statement_total||0)]]));
+}
+for(const id of ['period','sort','search'])el(id).addEventListener('input',render);
+render();
+</script></html>

@@ -1,4 +1,4 @@
--- Draft MySQL 8 schema. Apply to a project database selected by the caller.
+-- MySQL 8 schema. Apply to a dedicated project database selected by the caller.
 -- The fact grain is one row per order line within the illustrative export.
 
 CREATE TABLE IF NOT EXISTS dim_date (
@@ -8,6 +8,14 @@ CREATE TABLE IF NOT EXISTS dim_date (
 CREATE TABLE IF NOT EXISTS dim_product (
     product_sku VARCHAR(64) PRIMARY KEY
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_bin;
+
+-- All snapshot writers update the same row before modifying warehouse tables.
+CREATE TABLE IF NOT EXISTS warehouse_snapshot (
+    snapshot_id TINYINT PRIMARY KEY CHECK (snapshot_id = 1),
+    loaded_at TIMESTAMP(6) NULL
+) ENGINE = InnoDB;
+
+INSERT IGNORE INTO warehouse_snapshot (snapshot_id) VALUES (1);
 
 CREATE TABLE IF NOT EXISTS dim_market (
     country_code CHAR(2) PRIMARY KEY

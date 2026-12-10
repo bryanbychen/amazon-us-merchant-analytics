@@ -9,3 +9,12 @@ data/*
 !data/sample/
 data/sample/*
 !data/sample/order_lines.csv
+!data/sample/demo_order_lines.csv
+!data/sample/demo_monthly_controls.csv
+
+# Private source exports and account deliverables
+private/
+*CustomUnifiedTransaction.csv
+[0-9]*.txt
+ProjectA_Merchant_Review.html
+ProjectA_Owner_Brief.pdf

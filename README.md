@@ -1,60 +1,73 @@
-# Cross-border Business Analytics & Data Warehouse
+# Amazon US Merchant Analytics
 
-An analytics project for a cross-border seller of fashion accessories on the Amazon US marketplace. The goal is to turn order exports into a warehouse for tracking sales trends and SKU performance. Profitability analysis depends on access to linked costs, fees, and adjustments.
+An operating dashboard and MySQL data warehouse for an Amazon US fashion-accessories seller. The dashboard helps a store owner see which variants drive shipment volume, which refunds to investigate, and where platform fees are concentrated. It also shows which transactions still need to be reconciled with the order report.
 
-## Current status
+Created by Bryan Chen in collaboration with ChatGPT.
 
-This is the initial project scaffold. The repository includes synthetic order lines for the Amazon US scenario, a Python input check, and draft MySQL 8 warehouse DDL. The fixture uses a project-defined CSV header. Source mapping and metric definitions are provisional until the company export can be reviewed. The warehouse load, analytical queries, and Power BI report are planned. Docker Compose is planned for the portfolio release.
+## Try the demo
 
-## Architecture
+Download [account-demo.html](docs/account-demo.html) and open it in a browser. Select a month, sort the SKU table by refund amount, and expand the reconciliation details to see the corresponding source rows. The standalone dashboard uses fictional data and has a Chinese interface for the store team.
 
-| Layer | Role | Status |
-| --- | --- | --- |
-| CSV | Illustrative order-line export | Included with synthetic data |
-| Python | Check input structure and calculate control totals | Runnable |
-| MySQL 8 | Store order lines with date, product, and destination dimensions | Draft DDL |
-| SQL and Power BI | Calculate metrics and present operating trends | Planned |
+![Synthetic dashboard showing monthly sales, refunds, advertising charges, and platform fees](docs/account-demo.png)
 
-The proposed fact grain is **one row per order line**, identified by `(order_id, line_number)` within the illustrative export. A multi-line order contributes multiple fact rows. Order counts must use distinct order IDs within the reporting slice. Cross-channel order identifiers will be reviewed before production loading.
+## What the dashboard answers
 
-## Run the input check
-
-Run this command from the repository root with Python 3.10 or later. The script uses the Python standard library.
-
-```bash
-python scripts/check_order_lines.py data/sample/order_lines.csv
-```
-
-Expected output for the included file:
-
-```text
-Order lines: 6
-Distinct orders: 4
-Merchandise subtotal (USD): 537.50
-```
-
-## Illustrative data contract
-
-| Field | Meaning |
+| Store question | What to look at |
 | --- | --- |
-| `order_id`, `line_number` | Order identifier and positive line number within the order |
-| `order_date` | Order date in `YYYY-MM-DD` format |
-| `product_sku` | Product identifier in the export |
-| `destination_country` | Two uppercase letters for the destination, `US` in the included sample |
-| `currency` | Three uppercase letters for the transaction currency, `USD` in the included sample |
-| `quantity` | Positive whole number of units |
-| `line_subtotal` | Illustrative merchandise subtotal for the line, in the order currency, before shipping, tax, and refunds |
+| Which variants carry shipment volume? | Rank SKUs by shipped units, using the purchase date and the item-level shipment status. |
+| Which refunds should I investigate first? | Sort by refunded merchandise value and review the number of refund postings alongside sales for the same period. |
+| What did the platform charge? | Compare advertising, referral and other selling fees, fulfillment, and account-level charges by posted date. |
+| Which records need follow-up? | Find sale and refund postings without a matching order and SKU, plus shipped items without a matching sale posting. |
 
-Report currency totals separately until a verified exchange-rate policy is available. The checker validates the shape of country and currency codes. Confirmed code lists, monetary precision, discounts, cancellations, and refunds belong in the source-to-target mapping after the export review.
+Shipment volume follows the **purchase date** in US Pacific time. Sales, refunds, and fees follow the **platform posting date**. The dashboard matches records across the full import window, so a February refund can still match a January order.
 
-## Verification and next milestone
+## How it works
 
-The included sample was checked with Python 3.14.9. A duplicate-line trial returned a nonzero exit status. The MySQL DDL is a design draft and awaits execution against a MySQL 8 server.
+1. **Extract and validate.** Python reads the Seller Central All Orders TSV exports and one Unified Transaction CSV statement. It converts monetary values to integer cents and checks that all 15 monetary components add up to each row's posted total.
+2. **Load the warehouse.** MySQL 8 stores order lines and transaction postings in two fact tables with shared date and product dimensions. Each refresh replaces the account snapshot in one transaction.
+3. **Calculate and reconcile.** SQL views aggregate each source before combining SKU metrics. Common table expressions and window functions produce rankings. An existence check on order ID and SKU flags unmatched postings without multiplying transaction amounts when the same SKU appears more than once on an order.
+4. **Export.** Python checks the MySQL summaries against independently calculated source totals and writes an offline HTML dashboard.
 
-The next milestone is to load the synthetic orders into MySQL and reconcile a SQL summary of units and merchandise subtotals by SKU. The real export can then be mapped against the draft schema. Company data stays outside the repository unless approved for release. Paths under `data/` are ignored apart from the synthetic fixture listed below.
+[Data model and SQL views](sql/003_amazon_account.sql) · [Import and reporting code](scripts/amazon_review.py) · [中文交付与面试讲解](docs/merchant-handoff-zh.md)
 
-## Repository contents
+## Reproduce the demo
 
-- [`data/sample/order_lines.csv`](data/sample/order_lines.csv) — synthetic order lines.
-- [`scripts/check_order_lines.py`](scripts/check_order_lines.py) — input check and per-currency control totals.
-- [`sql/001_create_warehouse.sql`](sql/001_create_warehouse.sql) — draft order-line star schema.
+Use Python 3.12 or later, MySQL Server 8.0, and the `mysql` client on your PATH. Python needs IANA time-zone data. On Windows, install it with `python -m pip install tzdata`.
+
+Create a dedicated database. Use a MySQL account that can create tables and views, replace views, and read and write data in that database.
+
+```sql
+CREATE DATABASE merchant_demo CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+```
+
+Put the account credentials in a private MySQL option file with a `[client]` section. Run this command from the repository root, substituting your account and option-file path.
+
+```sh
+python scripts/amazon_review.py --database merchant_demo --user analytics --option-file /path/to/client.cnf --demo --output data/demo-review.html
+```
+
+The demo generates the source reports and writes `data/demo-review.html`. The expected totals are **54 order lines, 57 shipped units, 61 postings, $731.00 in merchandise sales, $117.00 in merchandise refunds, and $186.00 in advertising charges**.
+
+### Run with your own exports
+
+Use a separate database and supply the entire reporting window on each refresh. The loader expects non-overlapping All Orders files and one USD transaction statement with posted dates and release statuses.
+
+```sh
+python scripts/amazon_review.py --database merchant_internal --user analytics --option-file /path/to/client.cnf --orders /private/orders-jan.txt /private/orders-feb.txt --statement /private/statement.csv --output /private/account-review.html
+```
+
+Keep company exports and generated internal dashboards outside the repository. This public repository uses synthetic examples and screenshots. The project was also checked against private merchant exports.
+
+## Verification
+
+**23 automated tests passed** on Python 3.14.9 and MySQL 8.0.43. The tests cover source validation, cent-level checks, repeated imports, and posting-to-order matches. The same private inputs produced byte-identical dashboard exports on repeat. Browser checks covered initial rendering, period selection, SKU search, and sorting.
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+To run the integration tests, create a disposable `project_a_test_*` schema and set `PROJECT_A_TEST_DATABASE`, `PROJECT_A_TEST_USER`, and `PROJECT_A_TEST_OPTION_FILE` as needed. The tests replace data in that schema. Optional settings are `PROJECT_A_TEST_HOST`, `PROJECT_A_TEST_PORT`, and `PROJECT_A_TEST_SHARED_MEMORY`. The integration tests are skipped when `PROJECT_A_TEST_DATABASE` is unset.
+
+## Scope
+
+V1 covers one USD seller account and includes released and deferred transactions. Transfers, debt, and account adjustments appear as separate ledger entries. The refund percentage compares amounts posted in the same period. A customer return rate would require linking returned units to the original sales cohort. SKU margin requires product and inbound freight costs, and ad performance by SKU requires attributed ad sales and spend. Merchant acceptance and operating impact are pending.
