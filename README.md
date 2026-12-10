@@ -1,77 +1,73 @@
-# Cross-border Business Analytics & Data Warehouse
+# Amazon US Merchant Analytics
 
-A monthly operating review for a fashion-accessories seller on Amazon US. The owner can see which variants carry shipment volume, which refunds deserve investigation, and how much the platform charged. Every period includes a reconciliation back to the order and payment exports.
+An operating dashboard and MySQL data warehouse for an Amazon US fashion-accessories seller. The dashboard helps a store owner see which variants drive shipment volume, which refunds to investigate, and where platform fees are concentrated. It also shows which transactions still need to be reconciled with the order report.
 
-![Synthetic merchant review](docs/account-demo.png)
+Created by Bryan Chen in collaboration with ChatGPT.
 
-**Try the portfolio demo.** Download [account-demo.html](docs/account-demo.html) and open it in a browser. Choose a month, search a SKU, sort by refund dollars, then expand the reconciliation details. The demo is self-contained and uses fictional orders and products. The operating interface is in Chinese for the store team.
+## Try the demo
 
-## How the review works
+Download [account-demo.html](docs/account-demo.html) and open it in a browser. Select a month, sort the SKU table by refund amount, and expand the reconciliation details to see the corresponding source rows. The standalone dashboard uses fictional data and has a Chinese interface for the store team.
 
-| Stage | Implementation | Grain or output |
-| --- | --- | --- |
-| Extract | Python CSV and TSV readers | Multiple non-overlapping All Orders reports and one unified transaction statement from a single US account |
-| Validate | Decimal-to-cent conversion, item identity checks, Pacific business dates | Every ledger row's fifteen monetary components must add to its posted total |
-| Load | MySQL 8, InnoDB, full snapshot replacement | Separate order-line and posting facts share product and date dimensions |
-| Analyze | SQL views, CTEs, window ranking, existence joins | Monthly and full-period units, refunds, fees and reconciliation exceptions |
-| Deliver | One offline HTML file | Filterable SKU table, fee breakdown, original transaction line references and order-side exceptions |
+![Synthetic dashboard showing monthly sales, refunds, advertising charges, and platform fees](docs/account-demo.png)
 
-One order and SKU can have multiple items or postings. Sales and refunds are aggregated at their respective grains before combining SKU totals. An existence check across the **entire loaded window** links postings to order keys. Membership across the window allows a February refund to match a January order.
+## What the dashboard answers
 
-## Reproduce the synthetic review
+| Store question | What to look at |
+| --- | --- |
+| Which variants carry shipment volume? | Rank SKUs by shipped units, using the purchase date and the item-level shipment status. |
+| Which refunds should I investigate first? | Sort by refunded merchandise value and review the number of refund postings alongside sales for the same period. |
+| What did the platform charge? | Compare advertising, referral and other selling fees, fulfillment, and account-level charges by posted date. |
+| Which records need follow-up? | Find sale and refund postings without a matching order and SKU, plus shipped items without a matching sale posting. |
 
-Requirements are Python 3.12+ with IANA time-zone data, MySQL Server 8.0, and the MySQL CLI on PATH. On Windows, install the timezone package with `python -m pip install tzdata`. Run commands from the repository root. Create a dedicated database and use a MySQL account with table/view DDL, read and write access in that database.
+Shipment volume follows the **purchase date** in US Pacific time. Sales, refunds, and fees follow the **platform posting date**. The dashboard matches records across the full import window, so a February refund can still match a January order.
+
+## How it works
+
+1. **Extract and validate.** Python reads the Seller Central All Orders TSV exports and one Unified Transaction CSV statement. It converts monetary values to integer cents and checks that all 15 monetary components add up to each row's posted total.
+2. **Load the warehouse.** MySQL 8 stores order lines and transaction postings in two fact tables with shared date and product dimensions. Each refresh replaces the account snapshot in one transaction.
+3. **Calculate and reconcile.** SQL views aggregate each source before combining SKU metrics. Common table expressions and window functions produce rankings. An existence check on order ID and SKU flags unmatched postings without multiplying transaction amounts when the same SKU appears more than once on an order.
+4. **Export.** Python checks the MySQL summaries against independently calculated source totals and writes an offline HTML dashboard.
+
+[Data model and SQL views](sql/003_amazon_account.sql) · [Import and reporting code](scripts/amazon_review.py) · [中文交付与面试讲解](docs/merchant-handoff-zh.md)
+
+## Reproduce the demo
+
+Use Python 3.12 or later, MySQL Server 8.0, and the `mysql` client on your PATH. Python needs IANA time-zone data. On Windows, install it with `python -m pip install tzdata`.
+
+Create a dedicated database. Use a MySQL account that can create tables and views, replace views, and read and write data in that database.
 
 ```sql
 CREATE DATABASE merchant_demo CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 ```
 
-Store credentials in a private MySQL client option file with a `[client]` section. Use a path outside the repository. Replace the file path and account name in these examples.
+Put the account credentials in a private MySQL option file with a `[client]` section. Run this command from the repository root, substituting your account and option-file path.
 
 ```sh
 python scripts/amazon_review.py --database merchant_demo --user analytics --option-file /path/to/client.cnf --demo --output data/demo-review.html
 ```
 
-The demo deterministically creates two source exports, builds the database, validates results, and writes the dashboard. Its control totals are **54 order lines, 57 Amazon.com shipped units, 61 postings, $731.00 posted merchandise sales, $117.00 refunded merchandise, and $186.00 advertising expense**.
+The demo generates the source reports and writes `data/demo-review.html`. The expected totals are **54 order lines, 57 shipped units, 61 postings, $731.00 in merchandise sales, $117.00 in merchandise refunds, and $186.00 in advertising charges**.
 
-## Refresh a private account
+### Run with your own exports
 
-Create a separate dedicated database, for example `merchant_internal`. Use native tab-delimited order files and one USD statement that includes posted date, release status and the supported US fee columns. Each run replaces the complete `amz_*` data snapshot in the selected schema. Supply the full intended window on every refresh.
+Use a separate database and supply the entire reporting window on each refresh. The loader expects non-overlapping All Orders files and one USD transaction statement with posted dates and release statuses.
 
 ```sh
-python scripts/amazon_review.py --database merchant_internal --user analytics --option-file /path/to/client.cnf --orders /private/orders-month1.txt /private/orders-month2.txt --statement /private/statement.csv --output /private/account-review.html
+python scripts/amazon_review.py --database merchant_internal --user analytics --option-file /path/to/client.cnf --orders /private/orders-jan.txt /private/orders-feb.txt --statement /private/statement.csv --output /private/account-review.html
 ```
 
-Account reports contain SKU and order identifiers. Keep exports, databases, reconciliation details and generated company reports in private locations. The source field allowlist excludes customer locations, postal codes, contact information and product-page URLs.
-
-## Metric definitions
-
-| Measure | Definition |
-| --- | --- |
-| Shipped units and orders | Sum item quantities where channel is Amazon.com and item status is Shipped. Count distinct qualifying orders. Group by Pacific purchase date. |
-| Posted merchandise sales | Sum the product-sales component of Order postings. This excludes sales tax and shipping credits. |
-| Refunded merchandise | Negate the product-sales component of Refund postings. Divide by posted merchandise sales to compare period amounts. Timing and unit counts differ from a cohort return rate. |
-| Platform expense | Selling, fulfillment and other transaction fees on Order/Refund rows, net of refunds. Add separately invoiced service and FBA fees once per posting. |
-| Advertising | Negate the total of Service Fee postings described as Cost of Advertising. The share of store sales gives a store-level spending measure. |
-| Ledger scope | Both released and deferred transactions, by posted local date. Transfers, debt and adjustments retain their own transaction types. |
-| Match coverage | Count Order and Refund postings separately. A match requires the same order ID and SKU somewhere in the order exports. The reverse check finds shipped item rows with no Order posting for their key. |
+Keep company exports and generated internal dashboards outside the repository. This public repository uses synthetic examples and screenshots. The project was also checked against private merchant exports.
 
 ## Verification
 
-The full suite passed on Python 3.14.9 and MySQL Community Server 8.0.43 (**23 tests**). Source controls and warehouse totals were also checked on private exports. Repeating the same private load produced byte-identical reports. Browser checks covered both initial renders, month selection, SKU search and updating the sort control. These checks establish technical delivery. Business adoption and financial impact still require a merchant review.
+**23 automated tests passed** on Python 3.14.9 and MySQL 8.0.43. The tests cover source validation, cent-level checks, repeated imports, and posting-to-order matches. The same private inputs produced byte-identical dashboard exports on repeat. Browser checks covered initial rendering, period selection, SKU search, and sorting.
 
 ```sh
 python -m unittest discover -s tests -v
 ```
 
-For the integration tests, first create a disposable database named `project_a_test_*`. Set `PROJECT_A_TEST_DATABASE`, `PROJECT_A_TEST_USER` and `PROJECT_A_TEST_OPTION_FILE` in your environment. The tests replace data **in that disposable schema**. Optional settings are `PROJECT_A_TEST_HOST`, `PROJECT_A_TEST_PORT` and `PROJECT_A_TEST_SHARED_MEMORY`. Without the database setting the test runner reports the integration checks as skipped.
+To run the integration tests, create a disposable `project_a_test_*` schema and set `PROJECT_A_TEST_DATABASE`, `PROJECT_A_TEST_USER`, and `PROJECT_A_TEST_OPTION_FILE` as needed. The tests replace data in that schema. Optional settings are `PROJECT_A_TEST_HOST`, `PROJECT_A_TEST_PORT`, and `PROJECT_A_TEST_SHARED_MEMORY`. The integration tests are skipped when `PROJECT_A_TEST_DATABASE` is unset.
 
-## Scope and handoff
+## Scope
 
-V1 covers a single US-dollar seller account and a full snapshot that fits in memory. The ledger has one fact per source row, including economically similar entries. Quantity, cash settlement, and profitability require different measures. SKU contribution margin needs acquisition and inbound cost; SKU ad performance needs attributed spend and sales; reorder quantities need stock, lead time and demand assumptions. The current window cannot establish the cause of unmatched prior- or next-period activity.
-
-- [Source extraction and checks](scripts/amazon_source.py) and [load and report entry point](scripts/amazon_review.py)
-- [MySQL tables and analytical views](sql/003_amazon_account.sql)
-- [Chinese handoff, interview questions and acceptance checks](docs/merchant-handoff-zh.md)
-- [Earlier illustrative order-line prototype](docs/demo.html). Its separate `scripts/warehouse.py` entry point and the original CSV contract remain available for existing users.
-
+V1 covers one USD seller account and includes released and deferred transactions. Transfers, debt, and account adjustments appear as separate ledger entries. The refund percentage compares amounts posted in the same period. A customer return rate would require linking returned units to the original sales cohort. SKU margin requires product and inbound freight costs, and ad performance by SKU requires attributed ad sales and spend. Merchant acceptance and operating impact are pending.
